@@ -579,13 +579,9 @@ export function registerLexicalTextEntity<T extends TextNode>(
           ) {
             const concatText = text.slice(0, diff);
             const newTextContent = previousText + concatText;
-            if (getMode(prevSibling) === 0) {
-              prevSibling.select();
-            } else {
-              // A token or segmented entity kept above: the selection stays
-              // where it was in the text
-              $moveSelectionIntoEntity(node, prevSibling, diff);
-            }
+            // Points in the text that moves into the entity follow it, and
+            // points after it keep their place; a selection elsewhere stays.
+            $moveSelectionIntoEntity(node, prevSibling, diff);
             // The entity takes the first `diff` characters of this node: a
             // move of those characters (for collaboration).
             const entityNode = prevSibling;

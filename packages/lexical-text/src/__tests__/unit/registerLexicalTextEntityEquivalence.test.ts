@@ -96,7 +96,22 @@ function registerLexicalTextEntityBefore<T extends TextNode>(
           if (diff > 0) {
             const concatText = text.slice(0, diff);
             const newTextContent = previousText + concatText;
-            prevSibling.select();
+            const selection = $getSelection();
+            if ($isRangeSelection(selection)) {
+              for (const point of [selection.anchor, selection.focus]) {
+                if (point.key === node.getKey() && point.type === 'text') {
+                  if (point.offset <= diff) {
+                    point.set(
+                      prevSibling.getKey(),
+                      previousText.length + point.offset,
+                      'text',
+                    );
+                  } else {
+                    point.set(node.getKey(), point.offset - diff, 'text');
+                  }
+                }
+              }
+            }
             prevSibling.setTextContent(newTextContent);
 
             if (diff === text.length) {
