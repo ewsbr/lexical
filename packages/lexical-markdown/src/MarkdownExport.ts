@@ -372,6 +372,13 @@ function $exportChildrenForSelection(
         }
         if (childIncluded) {
           pushPiece(output, RAW, result);
+          if ($isInlineElement(child)) {
+            pushPiece(
+              output,
+              CLOSER,
+              $closeTagsAfter(child, unclosedTags, unclosableTags, selection),
+            );
+          }
           anyChildIncluded = true;
         }
         continue mainLoop;
@@ -564,6 +571,13 @@ function $exportChildPieces(
 
       if (result != null) {
         pushPiece(output, RAW, result);
+        if ($isInlineElement(child)) {
+          pushPiece(
+            output,
+            CLOSER,
+            $closeTagsAfter(child, unclosedTags, unclosableTags, null),
+          );
+        }
         continue mainLoop;
       }
     }
@@ -694,8 +708,6 @@ function $exportTextFormat(
   let closingTagsBefore = '';
   let closingTagsAfter = '';
 
-  const prevNode = getTextSibling(node, true);
-
   const applied = new Set();
 
   for (const transformer of textTransformers) {
@@ -711,14 +723,10 @@ function $exportTextFormat(
     if (holdsTag && node.hasFormat(format) && !applied.has(format)) {
       applied.add(format);
 
-      // append the tag to openingTags, if it's not applied to the previous nodes,
-      // or the nodes before that (which would result in an unclosed tag).
-      // A whitespace-only previous node with the format keeps the tag open
-      // without emitting it, so it counts as applied here.
-      if (
-        !hasFormat(prevNode, format) ||
-        !unclosedTags.find(element => element.tag === tag)
-      ) {
+      // append the tag to openingTags, unless it is open already: from the
+      // previous nodes (a whitespace-only one with the format keeps the tag
+      // open without emitting it), or from before the link this node is in
+      if (!unclosedTags.find(element => element.tag === tag)) {
         unclosedTags.push({answers: new Map(), format, tag});
         openingTags += tag;
       }
@@ -2075,16 +2083,6 @@ function $lineStateBefore(
   return state;
 }
 
-function getTextSibling(node: TextNode, backward: boolean): TextNode | null {
-  const sibling = backward ? node.getPreviousSibling() : node.getNextSibling();
-
-  if ($isTextNode(sibling)) {
-    return sibling;
-  }
-
-  return null;
-}
-
 /**
  * Whether `tag` carries on past `node`, which has its format, to exported
  * text that can hold it. Whitespace-only siblings cannot (the tag must close
@@ -2094,7 +2092,7 @@ function getTextSibling(node: TextNode, backward: boolean): TextNode | null {
  * and each run is walked once, whatever order its nodes are asked in.
  */
 function $continuesTag(
-  node: TextNode,
+  node: LexicalNode,
   tag: OpenTag,
   selection: BaseSelection | null,
 ): boolean {
@@ -2104,10 +2102,10 @@ function $continuesTag(
     return known;
   }
   const passed: TextNode[] = [];
-  let next = getTextSibling(node, false);
+  let next = node.getNextSibling();
   let result = false;
   while (
-    next &&
+    $isTextNode(next) &&
     next.hasFormat(tag.format) &&
     (!selection || next.isSelected(selection))
   ) {
@@ -2127,13 +2125,71 @@ function $continuesTag(
       break;
     }
     passed.push(next);
-    next = getTextSibling(next, false);
+    next = next.getNextSibling();
+  }
+  if (!result && $formatCoversInline(next, tag.format, selection)) {
+    result = true;
   }
   answers.set(node.getKey(), result);
   for (const passedNode of passed) {
     answers.set(passedNode.getKey(), result);
   }
   return result;
+}
+
+/**
+ * Whether `node` is an inline element written by a transformer, such as a
+ * link, with all of its exported text in `format`: the tag then wraps it,
+ * `*a [b](url) c*` rather than `*a* [*b*](url) *c*`.
+ */
+function $formatCoversInline(
+  node: LexicalNode | null,
+  format: TextFormatType,
+  selection: BaseSelection | null,
+): boolean {
+  if (
+    !$isElementNode(node) ||
+    !node.isInline() ||
+    $exportKind(node) === 'transparent'
+  ) {
+    return false;
+  }
+  const texts = node
+    .getAllTextNodes()
+    .filter(text => !selection || text.isSelected(selection));
+  return texts.length > 0 && texts.every(text => text.hasFormat(format));
+}
+
+/**
+ * Closes, right after an inline element, the tags opened before it that do
+ * not go on past it: its children could not close them, as the closing tag
+ * would land inside the element (`**text [link**](url)`).
+ */
+function $closeTagsAfter(
+  element: LexicalNode,
+  unclosedTags: OpenTag[],
+  unclosableTags: OpenTag[],
+  selection: BaseSelection | null,
+): string {
+  const isUnclosable = (tag: string) =>
+    unclosableTags.some(unclosable => unclosable.tag === tag);
+  const first = unclosedTags.findIndex(
+    openTag =>
+      !isUnclosable(openTag.tag) && !$continuesTag(element, openTag, selection),
+  );
+  if (first === -1) {
+    return '';
+  }
+  let closingTags = '';
+  while (unclosedTags.length > first) {
+    const {tag} = unclosedTags[unclosedTags.length - 1];
+    if (isUnclosable(tag)) {
+      break;
+    }
+    closingTags += tag;
+    unclosedTags.pop();
+  }
+  return closingTags;
 }
 
 /** The text of `node` that the export emits: its selected slice, if any. */
