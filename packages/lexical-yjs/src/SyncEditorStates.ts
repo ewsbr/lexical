@@ -19,6 +19,8 @@ import {
   $getWritableNodeState,
   $isRangeSelection,
   $isTextNode,
+  $setSelection,
+  type BaseSelection,
   COLLABORATION_TAG,
   type EditorState,
   HISTORIC_TAG,
@@ -296,7 +298,23 @@ function $syncCursorFromYjs(
     } else {
       $syncLocalCursorPosition(binding, provider);
     }
+  } else if (selection !== null && $hasRemovedPoint(selection)) {
+    // Only a range selection can be recovered from the Yjs cursor. Any other
+    // selection with points, such as a table selection, would keep pointing at
+    // nodes this sync removed, and every command that reads it would throw.
+    $setSelection(null);
   }
+}
+
+function $hasRemovedPoint(selection: BaseSelection): boolean {
+  const points = selection.getStartEndPoints();
+  return (
+    points !== null &&
+    points.some(point => {
+      const node = $getNodeByKey(point.key);
+      return node === null || !node.isAttached();
+    })
+  );
 }
 
 function $handleNormalizationMergeConflicts(
